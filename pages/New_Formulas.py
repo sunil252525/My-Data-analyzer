@@ -1,3 +1,4 @@
+import re
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -103,23 +104,41 @@ def check_single_match(mode_id, hist_val, rec_pattern):
         return False
     return False
 
-def df_to_tsv(df_in):
+def excel_safe_text(val):
+    """Copy Box के लिए: '0, 1, 2' या '3, 4, 6' को Excel/Sheets में तारीख बनने से रोकता है।"""
+    if pd.isna(val):
+        return ""
+    s = str(val).replace("\t", " ").replace("\r\n", " ").replace("\n", " ")
+    if re.fullmatch(r"\s*\d+(?:\s*,\s*\d+)+\s*", s):
+        return " - ".join(p.strip() for p in s.split(","))
+    return s
+
+def df_to_tsv(df_in, safe_for_excel=True):
     """DataFrame को Excel-friendly TSV (Tab-Separated) टेक्स्ट में बदलता है।"""
     if df_in is None or df_in.empty:
         return ""
     clean_df = df_in.copy()
     for col in clean_df.columns:
-        clean_df[col] = clean_df[col].astype(str).str.replace("\t", " ", regex=False).str.replace("\r\n", " ", regex=False).str.replace("\n", " ", regex=False)
+        if safe_for_excel:
+            clean_df[col] = clean_df[col].map(excel_safe_text)
+        else:
+            clean_df[col] = (
+                clean_df[col]
+                .astype(str)
+                .str.replace("\t", " ", regex=False)
+                .str.replace("\r\n", " ", regex=False)
+                .str.replace("\n", " ", regex=False)
+            )
     return clean_df.to_csv(sep="\t", index=False)
 
-def render_excel_copy_box(title, df_in, key_suffix, include_header_note=True):
+def render_excel_copy_box(title, df_in, key_suffix, include_header_note=True, safe_for_excel=True):
     """हर फ़ॉर्मूले के लिए सीधा Copy बॉक्स दिखाता है जिसे Excel में Ctrl+V किया जा सके।"""
-    tsv_text = df_to_tsv(df_in)
+    tsv_text = df_to_tsv(df_in, safe_for_excel=safe_for_excel)
     if not tsv_text:
         return
     with st.expander(f"📋 {title} — Excel Copy Box (Click Copy ➔ Excel में Ctrl+V)", expanded=False):
         if include_header_note:
-            st.caption("बॉक्स के ऊपर दाईं ओर Copy आइकन दबाएँ और Excel के किसी भी सेल में सीधे Ctrl+V करें।")
+            st.caption("बॉक्स के ऊपर दाईं ओर Copy आइकन दबाएँ और Excel/Sheets के किसी भी सेल में सीधे Ctrl+V करें (ऑटो-डेट से सुरक्षित)।")
         st.code(tsv_text, language="text")
 
 # ================= MAIN DASHBOARD =================
@@ -531,9 +550,9 @@ if uploaded_file is not None:
                 "लोकेशन / गेम": col,
                 "🎯 ताज़ा रिज़ल्ट": f"{last_num:02d}",
                 "🔥 6 हरूफ़ की ख़ास क्रॉसिंग": ", ".join(map(str, top_6_harufs)),
-                "👑 टॉप 3 मेन हरूफ़": " - ".join(map(str, top_6_harufs[:3])),
+                "👑 टॉप 3 मेन हरूफ़": ", ".join(map(str, top_6_harufs[:3]))
+            })
 
-                
     if crossing_summary:
         f14_df = pd.DataFrame(crossing_summary)
         st.dataframe(f14_df, use_container_width=True)

@@ -531,10 +531,9 @@ if uploaded_file is not None:
                 "लोकेशन / गेम": col,
                 "🎯 ताज़ा रिज़ल्ट": f"{last_num:02d}",
                 "🔥 6 हरूफ़ की ख़ास क्रॉसिंग": ", ".join(map(str, top_6_harufs)),
-                "👑 टॉप 3 मेन हरूफ़": ", ".join(map(str, top_6_harufs[:3])),
-                "💡 कुल जोड़ियाँ": "36 जोड़ियाँ (6x6)"
-            })
+                "👑 टॉप 3 मेन हरूफ़": " - ".join(map(str, top_6_harufs[:3])),
 
+                
     if crossing_summary:
         f14_df = pd.DataFrame(crossing_summary)
         st.dataframe(f14_df, use_container_width=True)

@@ -4,7 +4,7 @@ import numpy as np
 
 st.set_page_config(page_title="All-in-One Analytics Dashboard", layout="wide")
 
-st.title("📊 All-in-One Analytics Dashboard")
+st.title("📊 All-in-One Analytics Dashboard (Excel Copy-Ready)")
 
 uploaded_file = st.file_uploader("अपनी CSV फ़ाइल यहाँ अपलोड करें", type=["csv"], key="dashboard_uploader")
 
@@ -103,20 +103,41 @@ def check_single_match(mode_id, hist_val, rec_pattern):
         return False
     return False
 
+def df_to_tsv(df_in):
+    """DataFrame को Excel-friendly TSV (Tab-Separated) टेक्स्ट में बदलता है।"""
+    if df_in is None or df_in.empty:
+        return ""
+    clean_df = df_in.copy()
+    for col in clean_df.columns:
+        clean_df[col] = clean_df[col].astype(str).str.replace("\t", " ", regex=False).str.replace("\r\n", " ", regex=False).str.replace("\n", " ", regex=False)
+    return clean_df.to_csv(sep="\t", index=False)
+
+def render_excel_copy_box(title, df_in, key_suffix, include_header_note=True):
+    """हर फ़ॉर्मूले के लिए सीधा Copy बॉक्स दिखाता है जिसे Excel में Ctrl+V किया जा सके।"""
+    tsv_text = df_to_tsv(df_in)
+    if not tsv_text:
+        return
+    with st.expander(f"📋 {title} — Excel Copy Box (Click Copy ➔ Excel में Ctrl+V)", expanded=False):
+        if include_header_note:
+            st.caption("बॉक्स के ऊपर दाईं ओर Copy आइकन दबाएँ और Excel के किसी भी सेल में सीधे Ctrl+V करें।")
+        st.code(tsv_text, language="text")
+
 # ================= MAIN DASHBOARD =================
 if uploaded_file is not None:
     df = pd.read_csv(uploaded_file)
     date_col = 'Date' if 'Date' in df.columns else None
-    
+
     series_cols = ['DB', 'SG', 'FRBD', 'GZBD', 'GALI', 'DSWR']
     available_cols = [c for c in series_cols if c in df.columns]
-    
+
     for c in available_cols:
         df[c] = pd.to_numeric(df[c], errors='coerce')
-    
+
     df = df.dropna(subset=available_cols, how='all').reset_index(drop=True)
 
     st.success("✅ डेटाबेस सफलतापूर्वक लोड हो गया!")
+
+    master_copy_blocks = []
 
     # ---------------- GLOBAL INPUTS ----------------
     st.markdown("---")
@@ -132,7 +153,7 @@ if uploaded_file is not None:
     st.subheader("1️⃣ & 2️⃣ 24-Hour All-Games Number, Family & Haruf Engine")
     matches = df[df[g_sel] == target_num].index
     total_matches = len(matches)
-    
+
     if total_matches > 0:
         next_numbers, haruf_in, haruf_out = [], [], []
         family_hits = 0
@@ -155,9 +176,12 @@ if uploaded_file is not None:
         top_nums = pd.Series(next_numbers).value_counts().head(5).to_dict() if next_numbers else {}
         top_in = pd.Series(haruf_in).value_counts().head(3).to_dict() if haruf_in else {}
         top_out = pd.Series(haruf_out).value_counts().head(3).to_dict() if haruf_out else {}
-        fam_rate = round((family_hits / total_ops)*100, 2) if total_ops > 0 else 0
+        fam_rate = round((family_hits / total_ops) * 100, 2) if total_ops > 0 else 0
 
         res_df = pd.DataFrame([{
+            "Formula": "F1 & F2",
+            "Game": g_sel,
+            "Target": target_num,
             "कुल ऐतिहासिक मैच": total_matches,
             "24 घंटे मौक़े": total_ops,
             "टॉप 5 रिपीट नंबर": str(top_nums),
@@ -166,6 +190,8 @@ if uploaded_file is not None:
             "टॉप बाहर हर्फ़": str(top_out)
         }])
         st.table(res_df)
+        render_excel_copy_box("Formula 1 & 2 Table", res_df, "f12")
+        master_copy_blocks.append("=== FORMULA 1 & 2 ===\n" + df_to_tsv(res_df))
     else:
         st.warning("इस गेम में यह नंबर दर्ज नहीं मिला।")
 
@@ -185,24 +211,24 @@ if uploaded_file is not None:
         mode_id = mode["id"]
         mode_name = mode["name"]
         key_prefix = mode["key_prefix"]
-        
+
         st.markdown("---")
         st.subheader(f"🎯 {mode_name}")
-        
+
         mode_seq_days = st.slider(
-            f"लड़ी के दिनों की संख्या (Sequence Days) - {mode_name}:", 
-            min_value=2, 
-            max_value=20, 
-            value=5, 
+            f"लड़ी के दिनों की संख्या (Sequence Days) - {mode_name}:",
+            min_value=2,
+            max_value=20,
+            value=5,
             key=f"{key_prefix}_days"
         )
 
         clean_series = df[g_sel].dropna().astype(int).tolist()
         max_possible_days = len(clean_series)
-        
+
         full_recent_nums = clean_series[-25:] if max_possible_days >= 25 else clean_series
         recent_nums = clean_series[-mode_seq_days:] if max_possible_days >= mode_seq_days else clean_series
-        
+
         st.info(f"📌 **`{g_sel}` का हालिया {len(recent_nums)} दिनों का पैटर्न:** `{recent_nums}`")
 
         full_patterns = []
@@ -226,14 +252,14 @@ if uploaded_file is not None:
         for col in available_cols:
             col_vals = df[col].tolist()
             n_vals = len(col_vals)
-            
+
             for i in range(n_vals - len(recent_nums) - 1):
                 sub_seq = col_vals[i : i + len(recent_nums)]
                 if any(pd.isna(v) for v in sub_seq):
                     continue
-                
+
                 sub_seq = [int(v) for v in sub_seq]
-                
+
                 is_match = True
                 for day_idx in range(len(recent_nums)):
                     if not check_single_match(mode_id, sub_seq[day_idx], recent_patterns[day_idx]):
@@ -265,44 +291,47 @@ if uploaded_file is not None:
             match_result_df = pd.DataFrame(matched_records)
             next_nums_list = match_result_df["Next Result"].tolist()
             top_5_next = pd.Series(next_nums_list).value_counts().head(5).to_dict()
-            
+
             st.success(f"✅ **सटीक (Unique) मैच पाए गए: `{len(matched_records)}` बार (कोई डुप्लीकेट/ओवरलैप नहीं)**")
             st.markdown(f"🔥 **इसके बाद अगले दिन सबसे ज्यादा बार आए टॉप 5 नंबर:** `{top_5_next}`")
             st.dataframe(match_result_df, use_container_width=True)
+            render_excel_copy_box(f"{mode_name} Matches", match_result_df, f"seq_{mode_id}")
         else:
             st.warning("⚠️ इस सटीक लड़ी के लिए इतिहास में कोई नया/यूनिक पैटर्न नहीं मिला।")
 
     # ================= FORMULA 5 =================
     st.markdown("---")
     st.subheader("5️⃣ Smart Multi-Day Cross-Game Sequence & Predictor Engine")
-    
+
     if len(df) >= 3:
         num_days = st.slider("इतिहास के कितने दिनों का डिफ़्रेंस एनालिसिस देखना है?", 3, 5, 4, key="f5_slider")
         recent_df = df.tail(num_days).reset_index(drop=True)
-        
+
+        board_cols = (['Date'] if 'Date' in recent_df.columns else []) + available_cols
         st.write(f"📌 **पिछले {num_days} दिनों का 6-गेम डेटा बोर्ड:**")
-        st.dataframe(recent_df[['Date'] + available_cols] if 'Date' in recent_df.columns else recent_df[available_cols], use_container_width=True)
-        
+        st.dataframe(recent_df[board_cols], use_container_width=True)
+        render_excel_copy_box("Formula 5 Board", recent_df[board_cols], "f5_board")
+
         all_pair_diffs = []
         for src_g in available_cols:
             for tgt_g in available_cols:
                 if src_g == tgt_g:
                     continue
-                
+
                 diffs = []
                 for d in range(len(recent_df) - 1):
                     v1 = recent_df.loc[d, src_g]
                     v2 = recent_df.loc[d + 1, tgt_g]
                     if pd.notna(v1) and pd.notna(v2):
                         diffs.append(get_signed_diff(v1, v2))
-                
+
                 if len(diffs) >= 2:
                     diff_str = " ➔ ".join([f"{d:+}" for d in diffs])
-                    steps = [diffs[i+1] - diffs[i] for i in range(len(diffs)-1)]
-                    
+                    steps = [diffs[i + 1] - diffs[i] for i in range(len(diffs) - 1)]
+
                     is_exact_step = len(set(steps)) == 1
                     is_same_diff = len(set(diffs)) == 1
-                    
+
                     if is_same_diff:
                         next_diff = diffs[-1]
                         pattern_type = "🎯 समान अंतर (Same Pattern)"
@@ -313,16 +342,16 @@ if uploaded_file is not None:
                         avg_step = int(np.round(np.mean(steps))) if steps else 0
                         next_diff = diffs[-1] + avg_step
                         pattern_type = f"📊 ट्रेंड अंतर (Avg Step {avg_step:+})"
-                    
+
                     last_src_val = recent_df.loc[len(recent_df) - 1, src_g]
                     pred_num_str = "N/A"
                     pred_fam = "N/A"
-                    
+
                     if pd.notna(last_src_val):
                         pred_num = (int(last_src_val) + next_diff) % 100
                         pred_num_str = f"{pred_num:02d}"
                         pred_fam = str(get_family(pred_num))
-                    
+
                     all_pair_diffs.append({
                         "गेम कनेक्शन (From ➔ To)": f"{src_g} ➔ {tgt_g}",
                         "पिछले दिनों के डिफ़्रेंस": diff_str,
@@ -338,25 +367,34 @@ if uploaded_file is not None:
             diff_matrix_df = diff_matrix_df.sort_values(by=["Priority", "गेम कनेक्शन (From ➔ To)"]).drop(columns=["Priority"])
             st.success("🔥 **सभी 6 गेमों के बीच पिछले दिनों के डिफ़्रेंस और आने वाले नंबरों का पूरा एनालिसिस:**")
             st.dataframe(diff_matrix_df, use_container_width=True)
+            render_excel_copy_box("Formula 5 Matrix", diff_matrix_df, "f5_matrix")
+            master_copy_blocks.append("=== FORMULA 5 MATRIX ===\n" + df_to_tsv(diff_matrix_df))
         else:
             st.warning("⚠️ डिफ़्रेंस निकालने के लिए पर्याप्त डेटा नहीं मिला।")
     else:
         st.error("डेटाबेस में कम से कम 3 दिनों का डेटा होना आवश्यक है।")
 
-    # ================= FORMULAS 6 & 7 =================
+    # ================= FORMULAS 6, 7 & 8 =================
     st.markdown("---")
-    st.subheader("6️⃣ & 7️⃣ Multi-Day & Date Digit Sum Engine")
-    recent_sums = [get_digit_sum(df.loc[len(df)-1, c]) for c in available_cols if pd.notna(df.loc[len(df)-1, c])]
-    st.write(f"📌 **आज का डिजिट सम क्रम:** `{recent_sums}`")
-    
-    recent_roots = [get_digital_root(df.loc[len(df)-1, c]) for c in available_cols if pd.notna(df.loc[len(df)-1, c])]
-    st.info(f"🎯 **डिजिटल रूट (तारीख रिडक्शन):** `{recent_roots}`")
-
-    # ================= FORMULA 8 =================
-    st.markdown("---")
-    st.subheader("8️⃣ Gap Distance Progression Engine")
-    recent_gaps = [get_digit_gap(df.loc[len(df)-1, c]) for c in available_cols if pd.notna(df.loc[len(df)-1, c])]
-    st.write(f"📌 **वर्तमान डिजिट गैप सीरीज़ (अंतर):** `{recent_gaps}`")
+    st.subheader("6️⃣, 7️⃣ & 8️⃣ Digit Sum, Digital Root & Gap Progression Engine")
+    last_row = df.iloc[-1]
+    f678_rows = []
+    for c in available_cols:
+        val = last_row[c]
+        if pd.notna(val):
+            v_int = int(val)
+            f678_rows.append({
+                "गेम": c,
+                "ताज़ा नंबर": f"{v_int:02d}",
+                "डिजिट सम (F6)": get_digit_sum(v_int),
+                "डिजिटल रूट (F7)": get_digital_root(v_int),
+                "डिजिट गैप (F8)": get_digit_gap(v_int)
+            })
+    f678_df = pd.DataFrame(f678_rows)
+    if not f678_df.empty:
+        st.dataframe(f678_df, use_container_width=True)
+        render_excel_copy_box("Formulas 6, 7 & 8", f678_df, "f678")
+        master_copy_blocks.append("=== FORMULAS 6, 7 & 8 ===\n" + df_to_tsv(f678_df))
 
     # ================= FORMULA 9 =================
     st.markdown("---")
@@ -367,16 +405,19 @@ if uploaded_file is not None:
     for num in range(100):
         indices = df[df[available_cols[0]] == num].index.tolist()
         if len(indices) >= 2:
-            gaps = [indices[i] - indices[i-1] for i in range(1, len(indices))]
+            gaps = [indices[i] - indices[i - 1] for i in range(1, len(indices))]
             avg_gap = int(np.mean(gaps))
             days_since_last = last_idx - indices[-1]
-            
+
             if abs(days_since_last - avg_gap) <= 2:
-                due_items.append({"नंबर": num, "औसत साइकिल गैप (दिन)": avg_gap, "पेंडिंग दिन": days_since_last})
+                due_items.append({"नंबर": f"{num:02d}", "औसत साइकिल गैप (दिन)": avg_gap, "पेंडिंग दिन": days_since_last})
 
     if due_items:
+        f9_df = pd.DataFrame(due_items).head(10)
         st.write("🔥 **आज साइकिल चक्र पूरा करने वाले संभावित नंबर:**")
-        st.dataframe(pd.DataFrame(due_items).head(10))
+        st.dataframe(f9_df, use_container_width=True)
+        render_excel_copy_box("Formula 9 Cycle", f9_df, "f9")
+        master_copy_blocks.append("=== FORMULA 9 ===\n" + df_to_tsv(f9_df))
     else:
         st.info("आज के लिए कोई पेंडिंग साइकिल अलर्ट नहीं है।")
 
@@ -397,23 +438,18 @@ if uploaded_file is not None:
         location_hits = []
 
         for col in available_cols:
-            col_series = df[col].dropna().reset_index(drop=True)
-            
-            for idx in range(len(col_series) - follow_days):
-                if int(col_series[idx]) == scan_target:
+            col_series = df[col].dropna()
+            for idx in col_series.index:
+                if int(col_series.loc[idx]) == scan_target and (idx + follow_days) < len(df):
                     next_found_nums = []
-                    hit_games = []
-
                     for day_offset in range(1, follow_days + 1):
                         target_row_idx = idx + day_offset
-                        if target_row_idx < len(df):
-                            for g_col in available_cols:
-                                val = df.loc[target_row_idx, g_col]
-                                if pd.notna(val):
-                                    val_int = int(val)
-                                    next_found_nums.append(val_int)
-                                    hit_games.append(f"{g_col} (D+{day_offset}): {val_int:02d}")
-                                    location_hits.append(g_col)
+                        for g_col in available_cols:
+                            val = df.loc[target_row_idx, g_col]
+                            if pd.notna(val):
+                                val_int = int(val)
+                                next_found_nums.append(val_int)
+                                location_hits.append(g_col)
 
                     for n in next_found_nums:
                         direct_hits.append(n)
@@ -423,7 +459,7 @@ if uploaded_file is not None:
 
                     rec_date = df.loc[idx, 'Date'] if 'Date' in df.columns else f"Row #{idx}"
                     unique_next_nums = sorted(list(set(next_found_nums)))
-                    
+
                     hist_records.append({
                         "तारीख / रो": rec_date,
                         "जिस गेम में आया": col,
@@ -432,199 +468,129 @@ if uploaded_file is not None:
                     })
 
         if hist_records:
+            f10_df = pd.DataFrame(hist_records)
             st.success(f"🎯 **डेटाबेस में नंबर `{scan_target:02d}` कुल `{len(hist_records)}` बार आया है!**")
-            
-            top_direct_series = pd.Series(direct_hits).value_counts()
-            top_family_series = pd.Series(family_hits).value_counts()
-            top_location_series = pd.Series(location_hits).value_counts()
-
-            best_number = top_direct_series.index[0] if not top_direct_series.empty else "N/A"
-            best_number_count = top_direct_series.iloc[0] if not top_direct_series.empty else 0
-
-            best_family = top_family_series.index[0] if not top_family_series.empty else "N/A"
-            best_family_count = top_family_series.iloc[0] if not top_family_series.empty else 0
-
-            best_location = top_location_series.index[0] if not top_location_series.empty else "N/A"
-            best_location_count = top_location_series.iloc[0] if not top_location_series.empty else 0
-
-            st.info(f"""
-            🏆 **मुख्य निष्कर्ष (Summary):**
-            * 💥 **सबसे ज़्यादा बार आने वाला सिंगल नंबर:** `{best_number}` (कुल **{best_number_count}** बार)
-            * 👑 **सबसे ज़्यादा पास होने वाली फैमिली:** `{best_family}` (कुल **{best_family_count}** बार)
-            * 📍 **सबसे ज़्यादा पासिंग देने वाली लोकेशन/गेम:** `{best_location}` (कुल **{best_location_count}** पासिंग)
-            """)
-
-            col_res1, col_res2, col_res3 = st.columns(3)
-            with col_res1:
-                st.markdown("🔥 **टॉप 5 सिंगल नंबर:**")
-                st.table(top_direct_series.head(5).rename("बार आया"))
-            with col_res2:
-                st.markdown("👑 **टॉप 5 फैमिली:**")
-                st.table(top_family_series.head(5).rename("बार आया"))
-            with col_res3:
-                st.markdown("📍 **टॉप लोकेशन:**")
-                st.table(top_location_series.head(5).rename("पासिंग"))
-
-            st.dataframe(pd.DataFrame(hist_records), use_container_width=True)
+            st.dataframe(f10_df, use_container_width=True)
+            render_excel_copy_box("Formula 10 History", f10_df, "f10")
 
     # ================= FORMULA 13 =================
     st.markdown("---")
     st.subheader("1️⃣3️⃣ Premium Selected Numbers Engine (Formulas 3 & 4 Combined)")
 
     summary_data_13 = []
-
     for col in available_cols:
-        vals = df[col].dropna().astype(int).tolist()
-        valid_vals = [x for x in vals if 0 <= x <= 99]
-        
-        if len(valid_vals) >= 5:
-            freq_counts = pd.Series(valid_vals).value_counts()
-            last_num = valid_vals[-1]
+        vals = [x for x in df[col].dropna().astype(int).tolist() if 0 <= x <= 99]
+        if len(vals) >= 5:
+            freq_counts = pd.Series(vals).value_counts()
+            last_num = vals[-1]
             follow_up_nums = []
-            
-            for i in range(len(valid_vals) - 2):
-                if valid_vals[i] == last_num:
-                    follow_up_nums.append(valid_vals[i + 1])
-                    follow_up_nums.append(valid_vals[i + 2])
-            
+            for i in range(len(vals) - 2):
+                if vals[i] == last_num:
+                    follow_up_nums.extend([vals[i + 1], vals[i + 2]])
             follow_counts = pd.Series(follow_up_nums).value_counts() if follow_up_nums else pd.Series(dtype=int)
             combined_scores = {n: 0 for n in range(100)}
-            
             for n in range(100):
-                if n in freq_counts:
-                    combined_scores[n] += freq_counts[n] * 1
-                if n in follow_counts:
-                    combined_scores[n] += follow_counts[n] * 3
-
+                if n in freq_counts: combined_scores[n] += freq_counts[n] * 1
+                if n in follow_counts: combined_scores[n] += follow_counts[n] * 3
             ranked_nums = sorted(combined_scores.keys(), key=lambda x: combined_scores[x], reverse=True)
-            
-            top_1_special = ranked_nums[0]
-            top_20_main = ranked_nums[:20]
-            top_70_total = ranked_nums[:70]
-            
             summary_data_13.append({
                 "लोकेशन / गेम": col,
-                "👑 #1 सबसे ख़ास सिंगल नंबर": f"{top_1_special:02d}",
-                "🔥 20 सबसे ख़ास मेन नंबर": ", ".join([f"{n:02d}" for n in top_20_main]),
-                "📋 बाकी ख़ास सपोर्ट नंबर (कुल 70)": ", ".join([f"{n:02d}" for n in top_70_total[20:]])
+                "👑 #1 सबसे ख़ास सिंगल नंबर": f"{ranked_nums[0]:02d}",
+                "🔥 20 सबसे ख़ास मेन नंबर": ", ".join([f"{n:02d}" for n in ranked_nums[:20]]),
+                "📋 बाकी ख़ास सपोर्ट नंबर (कुल 70)": ", ".join([f"{n:02d}" for n in ranked_nums[20:70]])
             })
 
     if summary_data_13:
-        st.dataframe(pd.DataFrame(summary_data_13), use_container_width=True)
+        f13_df = pd.DataFrame(summary_data_13)
+        st.dataframe(f13_df, use_container_width=True)
+        render_excel_copy_box("Formula 13 Selected Numbers", f13_df, "f13")
+        master_copy_blocks.append("=== FORMULA 13 ===\n" + df_to_tsv(f13_df))
 
     # ================= FORMULA 14 =================
     st.markdown("---")
     st.subheader("1️⃣4️⃣ Top 6 Haruf Crossing Engine (Formulas 3 & 4 Combined)")
 
     crossing_summary = []
-
     for col in available_cols:
-        vals = df[col].dropna().astype(int).tolist()
-        valid_vals = [x for x in vals if 0 <= x <= 99]
-        
-        if len(valid_vals) >= 5:
-            last_num = valid_vals[-1]
+        vals = [x for x in df[col].dropna().astype(int).tolist() if 0 <= x <= 99]
+        if len(vals) >= 5:
+            last_num = vals[-1]
             haruf_scores = {d: 0 for d in range(10)}
-            
-            for num in valid_vals:
+            for num in vals:
                 haruf_scores[num // 10] += 1
                 haruf_scores[num % 10] += 1
-
             follow_up_harufs = []
-            for i in range(len(valid_vals) - 2):
-                if valid_vals[i] == last_num:
-                    f1 = valid_vals[i + 1]
-                    f2 = valid_vals[i + 2]
+            for i in range(len(vals) - 2):
+                if vals[i] == last_num:
+                    f1, f2 = vals[i + 1], vals[i + 2]
                     follow_up_harufs.extend([f1 // 10, f1 % 10, f2 // 10, f2 % 10])
-
             for h in follow_up_harufs:
-                if 0 <= h <= 9:
-                    haruf_scores[h] += 3
-
-            top_6_harufs = sorted(haruf_scores.keys(), key=lambda x: haruf_scores[x], reverse=True)[:6]
-            top_6_harufs.sort()
-            
-            crossing_haruf_str = ", ".join(map(str, top_6_harufs))
-            
+                if 0 <= h <= 9: haruf_scores[h] += 3
+            top_6_harufs = sorted(sorted(haruf_scores.keys(), key=lambda x: haruf_scores[x], reverse=True)[:6])
             crossing_summary.append({
                 "लोकेशन / गेम": col,
                 "🎯 ताज़ा रिज़ल्ट": f"{last_num:02d}",
-                "🔥 6 हरूफ़ की ख़ास क्रॉसिंग": crossing_haruf_str,
+                "🔥 6 हरूफ़ की ख़ास क्रॉसिंग": ", ".join(map(str, top_6_harufs)),
                 "👑 टॉप 3 मेन हरूफ़": ", ".join(map(str, top_6_harufs[:3])),
                 "💡 कुल जोड़ियाँ": "36 जोड़ियाँ (6x6)"
             })
 
     if crossing_summary:
-        st.dataframe(pd.DataFrame(crossing_summary), use_container_width=True)
+        f14_df = pd.DataFrame(crossing_summary)
+        st.dataframe(f14_df, use_container_width=True)
+        render_excel_copy_box("Formula 14 Crossing", f14_df, "f14")
+        master_copy_blocks.append("=== FORMULA 14 ===\n" + df_to_tsv(f14_df))
 
     # ================= FORMULA 15 =================
     st.markdown("---")
     st.subheader("1️⃣5️⃣ 3-Day Backtest & Crossing History Tracker (Formulas 3 & 4)")
 
     summary_3days_f15 = []
+    date_list = df['Date'].tolist() if 'Date' in df.columns else [f"Row #{i}" for i in range(len(df))]
 
     for col in available_cols:
-        raw_vals = df[col].dropna().tolist()
-        vals = []
-        for x in raw_vals:
-            try:
-                val_int = int(x)
-                if 0 <= val_int <= 99:
-                    vals.append(val_int)
-            except:
-                continue
-
-        date_list = df['Date'].tolist() if 'Date' in df.columns else [f"Row #{i}" for i in range(len(df))]
-        
+        vals = [int(x) for x in df[col].dropna().tolist() if pd.notna(x) and 0 <= int(x) <= 99]
         if len(vals) >= 8:
             row_data = {"लोकेशन / गेम": col}
             pass_count = 0
-
             for offset in [3, 2, 1]:
                 target_idx = len(vals) - offset
-                
                 if target_idx >= 5:
                     day_date = date_list[target_idx] if target_idx < len(date_list) else f"T-{offset}"
                     actual_result = vals[target_idx]
-                    
                     past_vals = vals[:target_idx]
                     last_trigger_num = past_vals[-1]
-                    
                     haruf_scores = {d: 0 for d in range(10)}
                     for num in past_vals:
-                        d1, d2 = num // 10, num % 10
-                        if 0 <= d1 <= 9: haruf_scores[d1] += 1
-                        if 0 <= d2 <= 9: haruf_scores[d2] += 1
-
+                        haruf_scores[num // 10] += 1
+                        haruf_scores[num % 10] += 1
                     follow_up_harufs = []
                     for i in range(len(past_vals) - 2):
                         if past_vals[i] == last_trigger_num:
-                            f1 = past_vals[i + 1]
-                            f2 = past_vals[i + 2]
+                            f1, f2 = past_vals[i + 1], past_vals[i + 2]
                             follow_up_harufs.extend([f1 // 10, f1 % 10, f2 // 10, f2 % 10])
-
                     for h in follow_up_harufs:
-                        if 0 <= h <= 9:
-                            haruf_scores[h] += 3
-
-                    top_6 = sorted(haruf_scores.keys(), key=lambda x: haruf_scores[x], reverse=True)[:6]
-                    top_6.sort()
+                        if 0 <= h <= 9: haruf_scores[h] += 3
+                    top_6 = sorted(sorted(haruf_scores.keys(), key=lambda x: haruf_scores[x], reverse=True)[:6])
                     crossing_str = "".join(map(str, top_6))
-
                     d1, d2 = actual_result // 10, actual_result % 10
                     is_pass = (d1 in top_6) and (d2 in top_6)
-                    
                     status_tag = "✅ पास" if is_pass else "❌ फेल"
-                    if is_pass:
-                        pass_count += 1
-
-                    col_header = f"📅 {day_date}"
-                    row_data[col_header] = f"🎯 {actual_result:02d} | 🎲 ({crossing_str}) | {status_tag}"
-
+                    if is_pass: pass_count += 1
+                    row_data[f"📅 {day_date}"] = f"🎯 {actual_result:02d} | 🎲 ({crossing_str}) | {status_tag}"
             row_data["📊 3 दिन का स्कोर"] = f"{pass_count}/3 पास"
             summary_3days_f15.append(row_data)
 
     if summary_3days_f15:
-        st.dataframe(pd.DataFrame(summary_3days_f15), use_container_width=True)
+        f15_df = pd.DataFrame(summary_3days_f15)
+        st.dataframe(f15_df, use_container_width=True)
+        render_excel_copy_box("Formula 15 Backtest", f15_df, "f15")
+        master_copy_blocks.append("=== FORMULA 15 ===\n" + df_to_tsv(f15_df))
     else:
         st.warning("⚠️ बैकटेस्टिंग के लिए पर्याप्त डेटा उपलब्ध नहीं है।")
+
+    # ================= MASTER COPY & EXPORT =================
+    if master_copy_blocks:
+        st.markdown("---")
+        st.header("📦 Master Copy Box (सभी फ़ॉर्मूलों का एक साथ टेक्स्ट)")
+        st.code("\n\n".join(master_copy_blocks), language="text")

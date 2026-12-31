@@ -562,4 +562,327 @@ with sec_f1_f15:
         for idx in s.index:
             if int(s.loc[idx]) == target_num and (idx + follow_days) < len(df_clean):
                 nxt_nums = []
-                for off in range(1, fol
+                for off in range(1, follow_days + 1):
+                    for gc in available_cols:
+                        v = df_clean.loc[idx + off, gc]
+                        if pd.notna(v):
+                            nxt_nums.append(int(v))
+                lbl = df_clean.loc[idx, date_col] if date_col else f"Row #{idx}"
+                hist_10.append(
+                    {
+                        "Date/Row": lbl,
+                        "Game": col,
+                        "Target": f"{target_num:02d}",
+                        "NextUnique": str(sorted(set(nxt_nums))[:8]),
+                    }
+                )
+    if hist_10:
+        f10_df = pd.DataFrame(hist_10)
+        st.dataframe(f10_df, use_container_width=True, hide_index=True)
+        render_excel_copy_box("F10 History", f10_df, "f10")
+        excel_sheets["F10_History"] = f10_df
+
+    st.subheader("1️⃣3️⃣, 1️⃣4️⃣ & 1️⃣5️⃣ Selected, Crossing & 3-Day Backtest")
+    f13_rows, f14_rows, f15_rows = [], [], []
+    date_list = df_clean[date_col].tolist() if date_col else [f"Row #{i}" for i in range(len(df_clean))]
+    for col in available_cols:
+        vals = [int(x) for x in df_clean[col].dropna().tolist() if 0 <= int(x) <= 99]
+        if len(vals) < 8:
+            continue
+        last_n = vals[-1]
+        freq = pd.Series(vals).value_counts()
+        follow = []
+        for i in range(len(vals) - 2):
+            if vals[i] == last_n:
+                follow.extend([vals[i + 1], vals[i + 2]])
+        f_cnt = pd.Series(follow).value_counts() if follow else pd.Series(dtype=int)
+        scores = {n: (freq.get(n, 0) + f_cnt.get(n, 0) * 3) for n in range(100)}
+        ranked = sorted(scores.keys(), key=lambda x: scores[x], reverse=True)
+        f13_rows.append(
+            {
+                "Game": col,
+                "Single": f"{ranked[0]:02d}",
+                "Top20": ", ".join(f"{n:02d}" for n in ranked[:20]),
+                "Support50": ", ".join(f"{n:02d}" for n in ranked[20:70]),
+            }
+        )
+
+        h_scores = {d: 0 for d in range(10)}
+        for n in vals:
+            h_scores[n // 10] += 1
+            h_scores[n % 10] += 1
+        for f_v in follow:
+            h_scores[f_v // 10] += 3
+            h_scores[f_v % 10] += 3
+        top6 = sorted(sorted(h_scores.keys(), key=lambda x: h_scores[x], reverse=True)[:6])
+        f14_rows.append(
+            {
+                "Game": col,
+                "Last": f"{last_n:02d}",
+                "Top6Crossing": ", ".join(map(str, top6)),
+                "Top3Haruf": ", ".join(map(str, top6[:3])),
+            }
+        )
+
+        r15 = {"Game": col}
+        passed = 0
+        for off in [3, 2, 1]:
+            t_idx = len(vals) - off
+            if t_idx >= 5:
+                act = vals[t_idx]
+                past = vals[:t_idx]
+                trig = past[-1]
+                hs = {d: 0 for d in range(10)}
+                for n in past:
+                    hs[n // 10] += 1
+                    hs[n % 10] += 1
+                for i in range(len(past) - 2):
+                    if past[i] == trig:
+                        for fv in (past[i + 1], past[i + 2]):
+                            hs[fv // 10] += 3
+                            hs[fv % 10] += 3
+                t6 = sorted(sorted(hs.keys(), key=lambda x: hs[x], reverse=True)[:6])
+                ok = (act // 10 in t6) and (act % 10 in t6)
+                if ok:
+                    passed += 1
+                d_lbl = date_list[t_idx] if t_idx < len(date_list) else f"T-{off}"
+                r15[f"{d_lbl}"] = f"{act:02d} ({''.join(map(str, t6))}) {'PASS' if ok else 'FAIL'}"
+        r15["Score"] = f"{passed}/3"
+        f15_rows.append(r15)
+
+    if f13_rows:
+        f13_df = pd.DataFrame(f13_rows)
+        st.dataframe(f13_df, use_container_width=True, hide_index=True)
+        render_excel_copy_box("F13 Selected", f13_df, "f13")
+        excel_sheets["F13_Selected"] = f13_df
+    if f14_rows:
+        f14_df = pd.DataFrame(f14_rows)
+        st.dataframe(f14_df, use_container_width=True, hide_index=True)
+        render_excel_copy_box("F14 Crossing", f14_df, "f14")
+        excel_sheets["F14_Crossing"] = f14_df
+    if f15_rows:
+        f15_df = pd.DataFrame(f15_rows)
+        st.dataframe(f15_df, use_container_width=True, hide_index=True)
+        render_excel_copy_box("F15 Backtest", f15_df, "f15")
+        excel_sheets["F15_Backtest"] = f15_df
+
+# ------------------------------------------------------------------
+# SECTION 2: BALANCED CROSSING & AUDITED SINGLE
+# ------------------------------------------------------------------
+with sec_balanced:
+    st.subheader("Balanced Crossing & Haruf Engine")
+    b_rows = []
+    for col in available_cols:
+        vals = [int(x) for x in df_clean[col].dropna().tolist() if 0 <= int(x) <= 99]
+        if len(vals) < 10:
+            continue
+        last_n = vals[-1]
+        scores = {d: 0.0 for d in range(10)}
+        sl = vals[-recent_days:]
+        for idx, n in enumerate(sl):
+            boost = 1.0 + (idx / len(sl)) * 1.5
+            scores[n // 10] += boost
+            scores[n % 10] += boost
+        matches_c = 0
+        for i in range(len(vals) - 2):
+            if vals[i] == last_n:
+                matches_c += 1
+                f1, f2 = vals[i + 1], vals[i + 2]
+                scores[f1 // 10] += 2.5
+                scores[f1 % 10] += 2.5
+                scores[f2 // 10] += 1.5
+                scores[f2 % 10] += 1.5
+        rk = sorted(scores.keys(), key=lambda x: scores[x], reverse=True)
+        b_rows.append(
+            {
+                "Game": col,
+                "Last": f"{last_n:02d}",
+                "SingleHaruf": str(rk[0]),
+                "Top4": ", ".join(map(str, sorted(rk[:4]))),
+                "Top6": ", ".join(map(str, sorted(rk[:6]))),
+                "Matches": matches_c,
+            }
+        )
+    if b_rows:
+        b_df = pd.DataFrame(b_rows)
+        st.dataframe(b_df, use_container_width=True, hide_index=True)
+        render_excel_copy_box("Balanced Crossing", b_df, "bal_cross", expanded=True)
+        excel_sheets["Balanced_Crossing"] = b_df
+
+    st.subheader("Audited Single Direct Engine (No Palat)")
+    s_rows = []
+    for col in available_cols:
+        vals = [int(x) for x in df_clean[col].dropna().tolist() if 0 <= int(x) <= 99]
+        if len(vals) < 10:
+            continue
+        last_n = vals[-1]
+        n_scores = {n: 1.0 for n in range(100)}
+        sl = vals[-recent_days:]
+        for idx, n in enumerate(sl):
+            n_scores[n] += 0.1 + (idx / len(sl)) * 0.4
+        dm = 0
+        for i in range(len(vals) - 1):
+            if vals[i] == last_n:
+                dm += 1
+                n_scores[vals[i + 1]] += 6.0
+        for i in range(len(vals) - 2):
+            if vals[i] == last_n:
+                n_scores[vals[i + 2]] += 3.5
+        if dm < 3:
+            for fn in get_family(last_n):
+                n_scores[fn] += 4.0
+        best_n = max(n_scores, key=n_scores.get)
+        s_rows.append(
+            {
+                "Game": col,
+                "Last": f"{last_n:02d}",
+                "SingleDirect": f"{best_n:02d}",
+                "Matches": dm,
+                "Score": round(n_scores[best_n], 1),
+            }
+        )
+    if s_rows:
+        s_df = pd.DataFrame(s_rows)
+        st.dataframe(s_df, use_container_width=True, hide_index=True)
+        render_excel_copy_box("Audited Single", s_df, "aud_single")
+        excel_sheets["Audited_Single"] = s_df
+
+# ------------------------------------------------------------------
+# SECTION 3: MULTI-GAME AUTO & SEQUENTIAL + DITTO/FLIP/FAMILY
+# ------------------------------------------------------------------
+with sec_multitab:
+    st.subheader("हर गेम का ऑटो-स्कैन और ऑल-गेम क्रमिक (Sequential) स्कैन")
+    auto_rows = []
+    flat_seq = [int(v) for _, r in df_clean[available_cols].iterrows() for v in r if pd.notna(v)]
+    latest_map = {
+        c: int(df_clean[c].dropna().iloc[-1])
+        for c in available_cols
+        if not df_clean[c].dropna().empty
+    }
+    for col, lv in latest_map.items():
+        same_next = [
+            int(df_clean.loc[i + 1, col])
+            for i in range(len(df_clean) - 1)
+            if pd.notna(df_clean.loc[i, col]) and int(df_clean.loc[i, col]) == lv and pd.notna(df_clean.loc[i + 1, col])
+        ]
+        all_next = [flat_seq[i + 1] for i in range(len(flat_seq) - 1) if flat_seq[i] == lv]
+        top_same = f"{int(pd.Series(same_next).value_counts().index[0]):02d}" if same_next else "N/A"
+        top_all = f"{int(pd.Series(all_next).value_counts().index[0]):02d}" if all_next else "N/A"
+        auto_rows.append({"Game": col, "Latest": f"{lv:02d}", "SameGameNext": top_same, "AllGameNext": top_all})
+    if auto_rows:
+        a_df = pd.DataFrame(auto_rows)
+        st.dataframe(a_df, use_container_width=True, hide_index=True)
+        render_excel_copy_box("Auto & Sequential", a_df, "auto_seq", expanded=True)
+        excel_sheets["Auto_Sequential"] = a_df
+
+    st.subheader("सेम-टू-सेम / अलट-पलट / फैमिली डिटेक्टर")
+    seq_k = st.slider("लड़ी (1-10):", 1, 10, 1, key="ditto_k")
+    records_json = df_clean[available_cols + ([date_col] if date_col else [])].to_dict("records")
+    for m_type, m_lbl in [("exact", "Ditto"), ("flip", "Flip"), ("family", "Family")]:
+        recs, _ = run_seq_search(str(len(records_json)), records_json, available_cols, date_col, seq_k, m_type, g_sel)
+        if recs:
+            rdf = pd.DataFrame(recs)
+            found = sorted(set(rdf["Next Result"].tolist()))
+            summary_df = pd.DataFrame(
+                [
+                    {
+                        "Mode": m_lbl,
+                        "Game": g_sel,
+                        "Count": len(found),
+                        "Found": ", ".join(f"{x:02d}" for x in found),
+                    }
+                ]
+            )
+            render_excel_copy_box(f"{m_lbl} Found", summary_df, f"dff_{m_type}")
+            excel_sheets[f"Seq_{m_lbl}"] = rdf
+
+# ------------------------------------------------------------------
+# SECTION 4: 13-YEAR DATE & FAMILY ANALYZER
+# ------------------------------------------------------------------
+with sec_date13:
+    st.subheader("13-Year Same-Date (+/- Margin) & Family Breakdown")
+    if "_DATE_DT" in df.columns and df["_DATE_DT"].notna().any():
+        valid_d = df.dropna(subset=["_DATE_DT"]).sort_values("_DATE_DT")
+        latest_dt = valid_d["_DATE_DT"].iloc[-1]
+        t_day = int(latest_dt.day)
+        t_month = int(latest_dt.month)
+        day_rng = [d for d in range(t_day - day_margin, t_day + day_margin + 1) if 1 <= d <= 31]
+        sub_d = valid_d[(valid_d["_DATE_DT"].dt.day.isin(day_rng)) & (valid_d["_DATE_DT"].dt.month == t_month)].sort_values(
+            "_DATE_DT", ascending=False
+        )
+        d_rows = []
+        for _, r in sub_d.iterrows():
+            row_obj = {"Date": r["_DATE_DT"].strftime("%d/%m/%Y")}
+            for c in available_cols:
+                cv = clean_num_str(r.get(c))
+                row_obj[c] = f"{cv} ({get_family_group_name(cv)})"
+            d_rows.append(row_obj)
+        if d_rows:
+            d_df = pd.DataFrame(d_rows)
+            st.dataframe(d_df, use_container_width=True, hide_index=True)
+            render_excel_copy_box("13-Year Date Table", d_df, "date13", expanded=True)
+            excel_sheets["Date_13Y"] = d_df
+    else:
+        st.info("CSV में मान्य DATE कॉलम नहीं मिला।")
+
+# ------------------------------------------------------------------
+# SECTION 5: 00-99 COMPLETE & SAME-GAME
+# ------------------------------------------------------------------
+with sec_auto00:
+    st.subheader("00–99 Complete 24H Table")
+    if st.button("00-99 रिपोर्ट तैयार करें", key="btn_0099"):
+        rows_list = df_clean[available_cols].values.tolist()
+        out_00 = []
+        for sn in range(100):
+            nxt_nums, nxt_fams, h_scores = [], [], [0] * 10
+            occ = 0
+            for i in range(len(rows_list) - 1):
+                cur = [int(x) for x in rows_list[i] if pd.notna(x) and 0 <= int(x) <= 99]
+                if sn in cur:
+                    occ += 1
+                    for vn in rows_list[i + 1]:
+                        if pd.notna(vn):
+                            vi = int(vn)
+                            if 0 <= vi <= 99:
+                                nxt_nums.append(vi)
+                                h_scores[vi // 10] += 1
+                                h_scores[vi % 10] += 1
+                                rep = get_family_rep(vi)
+                                if rep is not None:
+                                    nxt_fams.append(rep)
+            top3 = pd.Series(nxt_nums).value_counts().head(3) if nxt_nums else pd.Series(dtype=int)
+            topf = pd.Series(nxt_fams).value_counts().head(1) if nxt_fams else pd.Series(dtype=int)
+            out_00.append(
+                {
+                    "Num": f"{sn:02d}",
+                    "Occ": occ,
+                    "1st": f"{int(top3.index[0]):02d}" if len(top3) > 0 else "N/A",
+                    "2nd": f"{int(top3.index[1]):02d}" if len(top3) > 1 else "N/A",
+                    "3rd": f"{int(top3.index[2]):02d}" if len(top3) > 2 else "N/A",
+                    "TopFam": f"{int(topf.index[0]):02d}" if len(topf) > 0 else "N/A",
+                    "Haruf": str(max(range(10), key=lambda x: h_scores[x])) if occ else "N/A",
+                }
+            )
+        df_00 = pd.DataFrame(out_00)
+        st.dataframe(df_00, height=420, use_container_width=True, hide_index=True)
+        render_excel_copy_box("00-99 Complete", df_00, "all0099", expanded=True)
+        excel_sheets["All_00_99"] = df_00
+
+# ================= MASTER EXCEL EXPORT & COPY =================
+st.markdown("---")
+st.header("📥 Master Excel Export & Copy All")
+xlsx_bytes = build_xlsx_bytes(excel_sheets)
+if xlsx_bytes:
+    st.download_button(
+        label="📊 Download Complete Excel Workbook (.xlsx)",
+        data=xlsx_bytes,
+        file_name="Unified_Analytics_Report.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        use_container_width=True,
+    )
+else:
+    st.warning("`.xlsx` डाउनलोड के लिए `requirements.txt` में `openpyxl` जोड़ें; ऊपर दिए TSV Copy Boxes से सीधा Excel में Ctrl+V करें।")
+
+if master_tsv_blocks:
+    with st.expander("📦 Master TSV Copy Box", expanded=False):
+        st.code("\n\n".join(master_tsv_blocks), language="text")

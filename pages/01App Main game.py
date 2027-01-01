@@ -1,5 +1,6 @@
 import io
 import urllib.parse
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -7,7 +8,7 @@ import streamlit as st
 st.set_page_config(page_title="Advanced All-in-One Analytics & Diagnostic Engine", layout="wide")
 
 st.title("🎯 All-in-One Game Analytics & Deep Diagnostic Dashboard")
-st.write("संतुलित पैटर्न एल्गोरिथम, ऑडिटेड सिंगल इंजन और सीधे Excel Copy-Paste / Download के साथ।")
+st.write("संतुलित पैटर्न, ऑडिटेड सिंगल, ऑल-गेम सीक्वेंस स्कैनर और सीधे Excel Copy-Paste / Download के साथ।")
 
 # --- RASHI & FAMILY HELPER ---
 RASHI_MAP = {0: 5, 1: 6, 2: 7, 3: 8, 4: 9, 5: 0, 6: 1, 7: 2, 8: 3, 9: 4}
@@ -33,14 +34,7 @@ def get_family_numbers(num):
 
 def analyze_balanced_crossing(df, column_name, window_size):
     vals = df[column_name].dropna().tolist()
-    valid_vals = []
-    for x in vals:
-        try:
-            val = int(x)
-            if 0 <= val <= 99:
-                valid_vals.append(val)
-        except Exception:
-            continue
+    valid_vals = [int(x) for x in vals if str(x).strip().lstrip("-").isdigit() and 0 <= int(x) <= 99]
     if len(valid_vals) < 10:
         return None
 
@@ -55,37 +49,25 @@ def analyze_balanced_crossing(df, column_name, window_size):
 
     for i in range(len(valid_vals) - 2):
         if valid_vals[i] == last_num:
-            f1 = valid_vals[i + 1]
-            f2 = valid_vals[i + 2]
+            f1, f2 = valid_vals[i + 1], valid_vals[i + 2]
             haruf_scores[f1 // 10] += 2.5
             haruf_scores[f1 % 10] += 2.5
             haruf_scores[f2 // 10] += 1.5
             haruf_scores[f2 % 10] += 1.5
 
     ranked_harufs = sorted(haruf_scores.keys(), key=lambda x: haruf_scores[x], reverse=True)
-    single_haruf = ranked_harufs[0]
-    top_4_harufs = sorted(ranked_harufs[:4])
-    top_6_harufs = sorted(ranked_harufs[:6])
-
     return {
         "last_num": f"{last_num:02d}",
-        "single_haruf": str(single_haruf),
-        "haruf_4_str": ", ".join(map(str, top_4_harufs)),
-        "haruf_6_str": ", ".join(map(str, top_6_harufs)),
-        "single_h_int": single_haruf,
+        "single_haruf": str(ranked_harufs[0]),
+        "haruf_4_str": ", ".join(map(str, sorted(ranked_harufs[:4]))),
+        "haruf_6_str": ", ".join(map(str, sorted(ranked_harufs[:6]))),
+        "single_h_int": ranked_harufs[0],
     }
 
 
 def get_audited_single_direct_number(sub_df, column_name, window_size):
     vals = sub_df[column_name].dropna().tolist()
-    valid_vals = []
-    for x in vals:
-        try:
-            v = int(x)
-            if 0 <= v <= 99:
-                valid_vals.append(v)
-        except Exception:
-            continue
+    valid_vals = [int(x) for x in vals if str(x).strip().lstrip("-").isdigit() and 0 <= int(x) <= 99]
     if len(valid_vals) < 10:
         return None
 
@@ -120,7 +102,6 @@ def get_audited_single_direct_number(sub_df, column_name, window_size):
     num_scores[crossing_num] += 5.0
 
     best_single_num = max(num_scores, key=num_scores.get)
-
     return {
         "last_num": f"{last_num:02d}",
         "single_direct": f"{best_single_num:02d}",
@@ -128,11 +109,70 @@ def get_audited_single_direct_number(sub_df, column_name, window_size):
     }
 
 
-def build_excel_bytes(combined_rows, single_rows, past_10_rows):
+def compute_all_game_sequence(df, available_cols):
+    flat_sequence = []
+    for r_idx in range(len(df)):
+        for c_name in available_cols:
+            val = df.loc[r_idx, c_name]
+            if pd.notna(val):
+                flat_sequence.append(int(val))
+
+    game_latest = {}
+    for col in available_cols:
+        v_series = df[col].dropna()
+        if not v_series.empty:
+            game_latest[col] = int(v_series.iloc[-1])
+
+    breakdown = []
+    master_nexts = []
+    seq_singles = []
+
+    for col, target_val in game_latest.items():
+        market_nexts = []
+        for i in range(len(flat_sequence) - 1):
+            if flat_sequence[i] == target_val:
+                nx_val = flat_sequence[i + 1]
+                market_nexts.append(nx_val)
+                master_nexts.append(nx_val)
+
+        if market_nexts:
+            counts = pd.Series(market_nexts).value_counts()
+            top_m = f"{int(counts.index[0]):02d}"
+            seq_singles.append(top_m)
+            breakdown.append(
+                {
+                    "Game": col,
+                    "Last": f"{target_val:02d}",
+                    "Seq Single": top_m,
+                    "Hits": int(counts.iloc[0]),
+                }
+            )
+        else:
+            breakdown.append({"Game": col, "Last": f"{target_val:02d}", "Seq Single": "--", "Hits": 0})
+
+    m_series = pd.Series(master_nexts).value_counts() if master_nexts else pd.Series(dtype=int)
+    maha_single = f"{int(m_series.index[0]):02d}" if not m_series.empty else "--"
+    top_10_seq = [f"{int(k):02d}" for k in m_series.head(10).keys()] if not m_series.empty else []
+
+    return {
+        "breakdown": breakdown,
+        "seq_singles_list": seq_singles,
+        "seq_singles_str": ", ".join(seq_singles),
+        "maha_single": maha_single,
+        "maha_hits": int(m_series.iloc[0]) if not m_series.empty else 0,
+        "top_10_seq_str": ", ".join(top_10_seq),
+    }
+
+
+def build_excel_bytes(combined_rows, single_rows, seq_rows, maha_summary_rows, past_10_rows):
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         pd.DataFrame(combined_rows).to_excel(writer, sheet_name="Balanced_Single", index=False)
         pd.DataFrame(single_rows).to_excel(writer, sheet_name="Audited_Single", index=False)
+        if seq_rows:
+            pd.DataFrame(seq_rows).to_excel(writer, sheet_name="AllGame_Seq", index=False)
+        if maha_summary_rows:
+            pd.DataFrame(maha_summary_rows).to_excel(writer, sheet_name="Maha_Sanyojak", index=False)
         if past_10_rows:
             pd.DataFrame(past_10_rows).to_excel(writer, sheet_name="Past_10_Days", index=False)
     output.seek(0)
@@ -150,6 +190,10 @@ if uploaded_file is not None:
     available_cols = [c for c in series_cols if c in df.columns]
 
     if available_cols:
+        for c in available_cols:
+            df[c] = pd.to_numeric(df[c], errors="coerce")
+            df.loc[(df[c] < 0) | (df[c] > 99), c] = np.nan
+
         st.sidebar.header("⚙️ एल्गोरिथम कंट्रोल (Formula Tuning)")
         recent_days = st.sidebar.slider(
             "हाल के कितने दिनों (रिकॉर्ड्स) को मुख्य आधार बनाएं?",
@@ -169,12 +213,16 @@ if uploaded_file is not None:
             if s_res:
                 single_results_map[col] = s_res
 
+        seq_data = compute_all_game_sequence(df, available_cols)
+
         single_list_all_games = ", ".join(
             [single_results_map[c]["single_direct"] for c in available_cols if c in single_results_map]
         )
 
         combined_excel_rows = []
         single_excel_rows = []
+        seq_map = {r["Game"]: r["Seq Single"] for r in seq_data["breakdown"]}
+
         for col in available_cols:
             b_res = balanced_results.get(col)
             s_res = single_results_map.get(col)
@@ -187,6 +235,7 @@ if uploaded_file is not None:
                         "4 Haruf Crossing": b_res["haruf_4_str"],
                         "6 Haruf Crossing": b_res["haruf_6_str"],
                         "Audited Single": s_res["single_direct"],
+                        "All-Game Seq Single": seq_map.get(col, "--"),
                         "All Games Single List": single_list_all_games,
                     }
                 )
@@ -195,9 +244,19 @@ if uploaded_file is not None:
                         "Game": col,
                         "Last Result": s_res["last_num"],
                         "Single Direct": s_res["single_direct"],
+                        "Seq Single": seq_map.get(col, "--"),
                         "Score": s_res["score"],
                     }
                 )
+
+        maha_summary_rows = [
+            {
+                "Maha Sanyojak Single": seq_data["maha_single"],
+                "Hits": seq_data["maha_hits"],
+                "6-Game Seq Singles": seq_data["seq_singles_str"],
+                "Top 10 Seq Numbers": seq_data["top_10_seq_str"],
+            }
+        ]
 
         date_col = next(
             (c for c in df.columns if any(k in c.lower() for k in ["date", "tarik", "din", "day"])),
@@ -226,22 +285,24 @@ if uploaded_file is not None:
         if combined_excel_rows:
             st.download_button(
                 label="📥 Download Excel (.xlsx)",
-                data=build_excel_bytes(combined_excel_rows, single_excel_rows, past_10_rows),
-                file_name="analytics_report.xlsx",
+                data=build_excel_bytes(
+                    combined_excel_rows, single_excel_rows, seq_data["breakdown"], maha_summary_rows, past_10_rows
+                ),
+                file_name="analytics_with_seq_report.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 use_container_width=True,
             )
 
         tab1, tab2, tab3 = st.tabs(
             [
-                "🎯 1. Balanced Crossing & Haruf Engine",
-                "🔥 2. Audited Single Direct Number Engine (No Palat)",
+                "🎯 1. Balanced + Audited + Seq Boxes",
+                "🔥 2. Audited Single & All-Game Sequence",
                 "🔍 3. पिछले महीने की गहराई से जांच (Data Audit)",
             ]
         )
 
         # ==========================================
-        # TAB 1: BALANCED + AUDITED SINGLE (NO HISTORY)
+        # TAB 1: BALANCED + SIDE-BY-SIDE BOXES
         # ==========================================
         with tab1:
             st.subheader(f"📊 संतुलित पैटर्न क्रॉसिंग (पिछले {recent_days} दिनों के ट्रेंड पर आधारित)")
@@ -261,54 +322,68 @@ if uploaded_file is not None:
                             "👑 सिंगल हरूफ़ (1 Haruf)": f"🔥 {res['single_haruf']} (अंदर/बाहर)",
                             "⚡ 4 हरूफ़ क्रॉसिंग": res["haruf_4_str"],
                             "🔥 6 हरूफ़ क्रॉसिंग": res["haruf_6_str"],
-                            "🎯 ऑडिट सिंगल नंबर": single_num,
+                            "🎯 ऑडिट सिंगल": single_num,
+                            "🔗 Seq सिंगल": seq_map.get(col, "--"),
                         }
                     )
                     all_unique_harufs.add(res["single_h_int"])
                     full_box_messages.append(
                         f"🎯 *{col}* (Last: {res['last_num']})\n"
-                        f"👑 सिंगल हरूफ़: *{res['single_haruf']}* (अंदर/बाहर)\n"
-                        f"⚡ 4 हरूफ़: [{res['haruf_4_str']}]\n"
-                        f"🔥 6 हरूफ़: [{res['haruf_6_str']}]\n"
-                        f"🎯 Single: *{single_num}*"
+                        f"👑 हरूफ़: *{res['single_haruf']}* | 🎯 Audit: *{single_num}* | 🔗 Seq: *{seq_map.get(col, '--')}*"
                     )
 
             if analysis_results:
                 st.dataframe(pd.DataFrame(analysis_results), use_container_width=True, hide_index=True)
 
-                st.markdown("📋 **खाली Excel में सीधे Paste करें (Balanced + Audited Single):**")
+                # साइड-बाय-साइड बॉक्स (ऑडिट सिंगल vs ऑल-गेम सीक्वेंस 6 नंबर)
+                box_left, box_right = st.columns(2)
+                with box_left:
+                    st.markdown("### 🎯 ऑडिट सिंगल नंबर बॉक्स (Audited)")
+                    st.code(single_list_all_games, language="text")
+                with box_right:
+                    st.markdown("### 🔗 ऑल-गेम सीक्वेंस 6 नंबर बॉक्स (Tab 2)")
+                    st.code(seq_data["seq_singles_str"] or "--", language="text")
+
+                # महा-संयोजक बॉक्स
+                st.markdown("### 🔥 महा-संयोजक बॉक्स (Overall All-Game Top Single)")
+                m_col1, m_col2 = st.columns([1, 2])
+                with m_col1:
+                    st.code(seq_data["maha_single"], language="text")
+                with m_col2:
+                    st.code(seq_data["top_10_seq_str"] or "--", language="text")
+
+                st.markdown("📋 **खाली Excel में सीधे Paste करें:**")
                 tsv_combined = pd.DataFrame(combined_excel_rows).to_csv(sep="\t", index=False)
                 st.text_area("Excel Copy-Paste", value=tsv_combined, height=160, key="excel_tab1")
 
                 sorted_unique = sorted(all_unique_harufs)
                 unique_crossing_str = ", ".join(map(str, sorted_unique))
-                st.markdown("### 🔗 सभी गेम के सिंगल हरूफ़ की संयुक्त क्रॉसिंग (Unique Harufs Crossing)")
+                st.markdown("### 🔗 सभी गेम के सिंगल हरूफ़ की संयुक्त क्रॉसिंग")
                 st.code(unique_crossing_str, language="text")
 
-                st.markdown("---")
                 full_whatsapp_text = (
                     "📊 *COMPLETE DAILY ANALYTICS REPORT* 📊\n\n"
                     + "\n\n---\n\n".join(full_box_messages)
-                    + f"\n\n🔗 *Unique Harufs Crossing:* [{unique_crossing_str}]"
+                    + f"\n\n🎯 *Audit Singles:* [{single_list_all_games}]"
+                    + f"\n🔗 *Seq 6 Singles:* [{seq_data['seq_singles_str']}]"
+                    + f"\n🔥 *Maha Sanyojak:* *{seq_data['maha_single']}*"
                 )
                 wa_full_url = f"https://api.whatsapp.com/send?text={urllib.parse.quote(full_whatsapp_text)}"
                 st.markdown(
                     f'<a href="{wa_full_url}" target="_blank">'
                     f'<button style="background-color:#25D366; color:white; border:none; padding:12px 20px; '
                     f'font-size:16px; border-radius:8px; cursor:pointer; font-weight:bold; width:100%;">'
-                    f"📲 क्रॉसिंग समरी बॉक्स WhatsApp पर भेजें (Share Crossing Box)"
+                    f"📲 समरी बॉक्स WhatsApp पर भेजें"
                     f"</button></a>",
                     unsafe_allow_html=True,
                 )
 
         # ==========================================
-        # TAB 2: AUDITED SINGLE DIRECT NUMBER ENGINE
+        # TAB 2: AUDITED SINGLE + ALL-GAME SEQUENCE
         # ==========================================
         with tab2:
-            st.subheader("🎯 100% ऑडिटेड सिंगल नंबर डायरेक्ट इंजन (Smart Fallback & No Palat)")
+            st.subheader("🎯 ऑडिटेड सिंगल + ऑल-गेम सटीक क्रमिक स्कैनर")
             single_results = []
-            wa_msg_lines = []
-
             for col in available_cols:
                 res = single_results_map.get(col)
                 if res:
@@ -316,26 +391,33 @@ if uploaded_file is not None:
                         {
                             "लोकेशन / गेम": col,
                             "🎯 ताज़ा रिज़ल्ट": res["last_num"],
-                            "👑 1 सिंगल नंबर (No Palat)": f"🔥 {res['single_direct']} (100)",
+                            "👑 ऑडिट सिंगल (No Palat)": res["single_direct"],
+                            "🔗 ऑल-गेम Seq सिंगल": seq_map.get(col, "--"),
                             "⭐ स्कोर": f"{res['score']} pts",
                         }
                     )
-                    wa_msg_lines.append(f"• *{col}* (Last: {res['last_num']}) ➔ Single: *{res['single_direct']}* (100)")
 
             if single_results:
                 res_df_2 = pd.DataFrame(single_results)
                 st.dataframe(res_df_2, use_container_width=True, hide_index=True)
 
-                st.markdown("📋 **खाली Excel में सीधे Paste करें (Single Engine):**")
-                st.text_area("Tab 2 Excel Data", value=res_df_2.to_csv(sep="\t", index=False), height=150, key="excel_tab2")
+                b1, b2, b3 = st.columns(3)
+                with b1:
+                    st.markdown("**🎯 ऑडिट सिंगल बॉक्स:**")
+                    st.code(single_list_all_games, language="text")
+                with b2:
+                    st.markdown("**🔗 6-गेम Seq सिंगल बॉक्स:**")
+                    st.code(seq_data["seq_singles_str"] or "--", language="text")
+                with b3:
+                    st.markdown("**🔥 महा-संयोजक बॉक्स:**")
+                    st.code(seq_data["maha_single"], language="text")
 
-                st.markdown("### 📋 सभी गेम का 1-1 सिंगल नंबर (Copy / Direct Line)")
-                st.code(single_list_all_games, language="text")
+                st.markdown("**📋 ऑल-गेम के टॉप 10 नंबर:**")
+                st.code(seq_data["top_10_seq_str"] or "--", language="text")
 
                 st.markdown("---")
-                st.markdown("### 📅 पिछले 10 दिनों के सिंगल नंबर (Date-Wise Rolling Single Numbers Box)")
+                st.markdown("### 📅 पिछले 10 दिनों के सिंगल नंबर (Date-Wise Rolling Box)")
                 history_game = st.selectbox("डेट-वाइज इतिहास देखने के लिए गेम चुनें:", available_cols, key="hist_game_select")
-
                 game_10_rows = [r for r in past_10_rows if r["Game"] == history_game]
                 if game_10_rows:
                     past_10_text = "\n".join(
@@ -347,17 +429,6 @@ if uploaded_file is not None:
                     st.code(past_10_text, language="text")
                 else:
                     st.warning("इस गेम में पिछले 10 दिनों की गणना के लिए पर्याप्त डेटा उपलब्ध नहीं है।")
-
-                wa_text = "🎯 *TODAY SINGLE DIRECT NUMBERS (AUDITED)* 🎯\n\n" + "\n".join(wa_msg_lines)
-                wa_url = f"https://api.whatsapp.com/send?text={urllib.parse.quote(wa_text)}"
-                st.markdown(
-                    f'<a href="{wa_url}" target="_blank">'
-                    f'<button style="background-color:#25D366; color:white; border:none; padding:12px 20px; '
-                    f'font-size:16px; border-radius:8px; cursor:pointer; font-weight:bold; width:100%;">'
-                    f"📲 केवल सिंगल नंबर WhatsApp पर भेजें (Share Single Numbers)"
-                    f"</button></a>",
-                    unsafe_allow_html=True,
-                )
 
         # ==========================================
         # TAB 3: DEEP DATA & LAST MONTH AUDIT

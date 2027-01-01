@@ -32,9 +32,14 @@ def get_family_numbers(num):
         return []
 
 
+def clean_series_0_99(series):
+    s = pd.to_numeric(series, errors="coerce").dropna()
+    s = s[(s >= 0) & (s <= 99)]
+    return [int(v) for v in s.tolist()]
+
+
 def analyze_balanced_crossing(df, column_name, window_size):
-    vals = df[column_name].dropna().tolist()
-    valid_vals = [int(x) for x in vals if str(x).strip().lstrip("-").isdigit() and 0 <= int(x) <= 99]
+    valid_vals = clean_series_0_99(df[column_name])
     if len(valid_vals) < 10:
         return None
 
@@ -66,8 +71,7 @@ def analyze_balanced_crossing(df, column_name, window_size):
 
 
 def get_audited_single_direct_number(sub_df, column_name, window_size):
-    vals = sub_df[column_name].dropna().tolist()
-    valid_vals = [int(x) for x in vals if str(x).strip().lstrip("-").isdigit() and 0 <= int(x) <= 99]
+    valid_vals = clean_series_0_99(sub_df[column_name])
     if len(valid_vals) < 10:
         return None
 
@@ -114,14 +118,14 @@ def compute_all_game_sequence(df, available_cols):
     for r_idx in range(len(df)):
         for c_name in available_cols:
             val = df.loc[r_idx, c_name]
-            if pd.notna(val):
+            if pd.notna(val) and 0 <= val <= 99:
                 flat_sequence.append(int(val))
 
     game_latest = {}
     for col in available_cols:
-        v_series = df[col].dropna()
-        if not v_series.empty:
-            game_latest[col] = int(v_series.iloc[-1])
+        vals = clean_series_0_99(df[col])
+        if vals:
+            game_latest[col] = vals[-1]
 
     breakdown = []
     master_nexts = []
@@ -214,6 +218,7 @@ if uploaded_file is not None:
                 single_results_map[col] = s_res
 
         seq_data = compute_all_game_sequence(df, available_cols)
+        seq_map = {r["Game"]: r["Seq Single"] for r in seq_data["breakdown"]}
 
         single_list_all_games = ", ".join(
             [single_results_map[c]["single_direct"] for c in available_cols if c in single_results_map]
@@ -221,8 +226,6 @@ if uploaded_file is not None:
 
         combined_excel_rows = []
         single_excel_rows = []
-        seq_map = {r["Game"]: r["Seq Single"] for r in seq_data["breakdown"]}
-
         for col in available_cols:
             b_res = balanced_results.get(col)
             s_res = single_results_map.get(col)
@@ -264,7 +267,7 @@ if uploaded_file is not None:
         )
         past_10_rows = []
         for col in available_cols:
-            raw_full = df[col].dropna().tolist()
+            raw_full = clean_series_0_99(df[col])
             if len(raw_full) >= 15:
                 total_len = len(df)
                 start_idx = max(10, total_len - 10)
@@ -301,9 +304,6 @@ if uploaded_file is not None:
             ]
         )
 
-        # ==========================================
-        # TAB 1: BALANCED + SIDE-BY-SIDE BOXES
-        # ==========================================
         with tab1:
             st.subheader(f"📊 संतुलित पैटर्न क्रॉसिंग (पिछले {recent_days} दिनों के ट्रेंड पर आधारित)")
             analysis_results = []
@@ -335,16 +335,14 @@ if uploaded_file is not None:
             if analysis_results:
                 st.dataframe(pd.DataFrame(analysis_results), use_container_width=True, hide_index=True)
 
-                # साइड-बाय-साइड बॉक्स (ऑडिट सिंगल vs ऑल-गेम सीक्वेंस 6 नंबर)
                 box_left, box_right = st.columns(2)
                 with box_left:
                     st.markdown("### 🎯 ऑडिट सिंगल नंबर बॉक्स (Audited)")
-                    st.code(single_list_all_games, language="text")
+                    st.code(single_list_all_games or "--", language="text")
                 with box_right:
                     st.markdown("### 🔗 ऑल-गेम सीक्वेंस 6 नंबर बॉक्स (Tab 2)")
                     st.code(seq_data["seq_singles_str"] or "--", language="text")
 
-                # महा-संयोजक बॉक्स
                 st.markdown("### 🔥 महा-संयोजक बॉक्स (Overall All-Game Top Single)")
                 m_col1, m_col2 = st.columns([1, 2])
                 with m_col1:
@@ -359,7 +357,7 @@ if uploaded_file is not None:
                 sorted_unique = sorted(all_unique_harufs)
                 unique_crossing_str = ", ".join(map(str, sorted_unique))
                 st.markdown("### 🔗 सभी गेम के सिंगल हरूफ़ की संयुक्त क्रॉसिंग")
-                st.code(unique_crossing_str, language="text")
+                st.code(unique_crossing_str or "--", language="text")
 
                 full_whatsapp_text = (
                     "📊 *COMPLETE DAILY ANALYTICS REPORT* 📊\n\n"
@@ -377,10 +375,9 @@ if uploaded_file is not None:
                     f"</button></a>",
                     unsafe_allow_html=True,
                 )
+            else:
+                st.warning("किसी भी कॉलम में 0–99 के बीच कम से कम 10 वैध नंबर नहीं मिले; CSV कॉलम चेक करें।")
 
-        # ==========================================
-        # TAB 2: AUDITED SINGLE + ALL-GAME SEQUENCE
-        # ==========================================
         with tab2:
             st.subheader("🎯 ऑडिटेड सिंगल + ऑल-गेम सटीक क्रमिक स्कैनर")
             single_results = []
@@ -398,13 +395,12 @@ if uploaded_file is not None:
                     )
 
             if single_results:
-                res_df_2 = pd.DataFrame(single_results)
-                st.dataframe(res_df_2, use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(single_results), use_container_width=True, hide_index=True)
 
                 b1, b2, b3 = st.columns(3)
                 with b1:
                     st.markdown("**🎯 ऑडिट सिंगल बॉक्स:**")
-                    st.code(single_list_all_games, language="text")
+                    st.code(single_list_all_games or "--", language="text")
                 with b2:
                     st.markdown("**🔗 6-गेम Seq सिंगल बॉक्स:**")
                     st.code(seq_data["seq_singles_str"] or "--", language="text")
@@ -429,10 +425,9 @@ if uploaded_file is not None:
                     st.code(past_10_text, language="text")
                 else:
                     st.warning("इस गेम में पिछले 10 दिनों की गणना के लिए पर्याप्त डेटा उपलब्ध नहीं है।")
+            else:
+                st.warning("सिंगल इंजन के लिए पर्याप्त वैध डेटा नहीं मिला।")
 
-        # ==========================================
-        # TAB 3: DEEP DATA & LAST MONTH AUDIT
-        # ==========================================
         with tab3:
             st.subheader("🔍 पिछले महीने के रिजल्ट्स और अंकों की गहराई से जांच (Audit)")
             audit_col1, audit_col2 = st.columns(2)
@@ -445,9 +440,7 @@ if uploaded_file is not None:
             with audit_col2:
                 audit_days = st.selectbox("कितने दिनों का रिकॉर्ड देखना है?", [30, 60, 90, 180], index=0)
 
-            raw_series = df[selected_game].dropna().tolist()
-            clean_series = [int(x) for x in raw_series if str(x).strip().lstrip("-").isdigit() and 0 <= int(x) <= 99]
-
+            clean_series = clean_series_0_99(df[selected_game])
             if clean_series:
                 last_n_vals = clean_series[-audit_days:]
                 digit_counts = {d: 0 for d in range(10)}
@@ -473,6 +466,8 @@ if uploaded_file is not None:
                     st.bar_chart(chart_data)
 
                 st.code(", ".join([f"{v:02d}" for v in last_n_vals]), language="text")
+            else:
+                st.warning("इस गेम में कोई वैध डेटा नहीं मिला।")
     else:
         st.error("CSV फ़ाइल में DB, SG, FRBD, GZBD, GALI, DSWR में से कोई भी कॉलम नहीं मिला!")
 else:

@@ -2,10 +2,16 @@ import io
 import pandas as pd
 import streamlit as st
 
+try:
+    import qrcode
+    HAS_QRCODE = True
+except ImportError:
+    HAS_QRCODE = False
+
 st.set_page_config(page_title="Deep Historical Pattern & Analytics Engine", layout="wide")
 
 st.title("🔬 Deep Historical Pattern & Analytics Engine (Multi-Game Dashboard)")
-st.write("CSV से हर गेम का आखिरी रिजल्ट अपने-आप लेकर साफ़ टेबल और Excel रिपोर्ट तैयार करता है।")
+st.write("CSV से हर गेम का आखिरी रिजल्ट अपने-आप लेकर साफ़ टेबल, Excel रिपोर्ट, Final Box और QR तैयार करता है।")
 
 uploaded_file = st.file_uploader("अपनी CSV फ़ाइल यहाँ अपलोड करें", type=["csv"])
 
@@ -58,18 +64,57 @@ def join_nums(items, two_digit=True):
     return ", ".join(out)
 
 
-def build_excel_bytes(summary_rows, per_game_tables):
+def normalize_two_digit_pool(items, include_plat=True):
+    """00-99 के नंबर (और वैकल्पिक पलट), सिंगल डिजिट हर्फ़ बाहर, बिना डुप्लीकेट।"""
+    pool = []
+    seen = set()
+
+    for x in items:
+        try:
+            val = int(x)
+        except Exception:
+            continue
+
+        if val < 10 or val > 99:
+            continue
+
+        candidates = [f"{val:02d}"]
+        if include_plat:
+            candidates.append(f"{val:02d}"[::-1])
+
+        for num in candidates:
+            if num not in seen:
+                seen.add(num)
+                pool.append(num)
+
+    return pool
+
+
+def build_excel_bytes(summary_rows, per_game_tables, grand_pool):
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        summary_df = pd.DataFrame(summary_rows)
-        summary_df.to_excel(writer, sheet_name="All_Games_Summary", index=False)
+        pd.DataFrame(summary_rows).to_excel(writer, sheet_name="All_Games_Summary", index=False)
 
         for game, game_df in per_game_tables.items():
-            sheet_name = game[:31]
-            game_df.to_excel(writer, sheet_name=sheet_name, index=False)
+            game_df.to_excel(writer, sheet_name=game[:31], index=False)
+
+        grand_df = pd.DataFrame(
+            [{"Total Unique": len(grand_pool), "Numbers": ", ".join(grand_pool)}]
+        )
+        grand_df.to_excel(writer, sheet_name="Final_Combined_Box", index=False)
 
     output.seek(0)
     return output.getvalue()
+
+
+def build_qr_bytes(data_text):
+    qr = qrcode.QRCode(box_size=8, border=2)
+    qr.add_data(data_text)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="black", back_color="white")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 if uploaded_file is not None:
@@ -82,10 +127,17 @@ if uploaded_file is not None:
 
     st.success("✅ डेटाबेस लोड हो गया। हर गेम का आखिरी रिजल्ट अपने-आप पढ़ा जाएगा।")
 
+    col_p1, col_p2 = st.columns(2)
+    with col_p1:
+        include_plat_in_box = st.checkbox("Combined Box में पलट (उलट-पुलट) शामिल करें", value=True)
+    with col_p2:
+        sort_grand_box = st.checkbox("Final Box के नंबर बढ़ते क्रम (00-99) में सॉर्ट करें", value=False)
+
     if st.button("🔥 Run Auto Scan & Prepare Excel", use_container_width=True):
         summary_rows = []
         per_game_tables = {}
         game_results = {}
+        game_pools = {}
 
         for col in available_cols:
             valid_series = df[col].dropna().astype(int)
@@ -193,11 +245,33 @@ if uploaded_file is not None:
             per_game_tables[col] = game_df
             game_results[col] = (last_result, game_df)
 
+            game_sources = (
+                top_1d_list
+                + top_2d_list
+                + top_24h_list
+                + l1_clean
+                + l2_clean
+                + l3_clean
+                + pairs_list
+            )
+            game_pools[col] = normalize_two_digit_pool(game_sources, include_plat=include_plat_in_box)
+
         if summary_rows:
+            grand_seen = set()
+            grand_pool = []
+            for g in available_cols:
+                for num in game_pools.get(g, []):
+                    if num not in grand_seen:
+                        grand_seen.add(num)
+                        grand_pool.append(num)
+
+            if sort_grand_box:
+                grand_pool = sorted(grand_pool)
+
             st.subheader("📊 सभी गेम (Auto Last Result Summary)")
             st.dataframe(pd.DataFrame(summary_rows), use_container_width=True)
 
-            excel_bytes = build_excel_bytes(summary_rows, per_game_tables)
+            excel_bytes = build_excel_bytes(summary_rows, per_game_tables, grand_pool)
             st.download_button(
                 label="📥 Download Excel Report (.xlsx)",
                 data=excel_bytes,
@@ -211,3 +285,17 @@ if uploaded_file is not None:
                 with tab:
                     st.markdown(f"**{g} — Auto Last Result: `{last_res:02d}`**")
                     st.dataframe(g_df, use_container_width=True, hide_index=True)
+                    pool_list = game_pools.get(g, [])
+                    st.markdown(f"**📦 {g} Combined Unique Box ({len(pool_list)}):**")
+                    st.code(", ".join(pool_list), language="text")
+
+            st.markdown("---")
+            grand_text = ", ".join(grand_pool)
+            st.markdown(f"### 🏁 Final Combined Box — All Games (Unique: {len(grand_pool)})")
+            st.code(grand_text, language="text")
+
+            if HAS_QRCODE and grand_text:
+                qr_bytes = build_qr_bytes(grand_text)
+                st.image(qr_bytes, caption="Final Box QR Code", width=260)
+            elif not HAS_QRCODE:
+                st.caption("QR कोड दिखाने के लिए `requirements.txt` में `qrcode[pil]` जोड़ें।")

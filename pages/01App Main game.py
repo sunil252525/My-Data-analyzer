@@ -71,11 +71,12 @@ def analyze_balanced_crossing(df, column_name, window_size):
 
 
 def compute_formula_14_crossing(df, available_cols):
+    """पुराने कोड के बिल्कुल अनुसार Formula 14 (Top 6 Haruf Crossing Engine)."""
     f14_map = {}
     rows = []
 
     for col in available_cols:
-        vals = clean_series_0_99(df[col])
+        vals = [x for x in df[col].dropna().astype(int).tolist() if 0 <= x <= 99]
         if len(vals) >= 5:
             last_num = vals[-1]
             haruf_scores = {d: 0 for d in range(10)}
@@ -93,12 +94,11 @@ def compute_formula_14_crossing(df, available_cols):
                 if 0 <= h <= 9:
                     haruf_scores[h] += 3
 
-            ranked_harufs = sorted(haruf_scores.keys(), key=lambda x: haruf_scores[x], reverse=True)
-            top_6_harufs = sorted(ranked_harufs[:6])
-            top_3_harufs = sorted(ranked_harufs[:3])
-
+            top_6_harufs = sorted(
+                sorted(haruf_scores.keys(), key=lambda x: haruf_scores[x], reverse=True)[:6]
+            )
             crossing_6_str = ", ".join(map(str, top_6_harufs))
-            top_3_str = ", ".join(map(str, top_3_harufs))
+            top_3_str = ", ".join(map(str, top_6_harufs[:3]))
 
             f14_map[col] = {
                 "crossing_6": crossing_6_str,
@@ -245,6 +245,9 @@ if uploaded_file is not None:
         for c in available_cols:
             df[c] = pd.to_numeric(df[c], errors="coerce")
             df.loc[(df[c] < 0) | (df[c] > 99), c] = np.nan
+
+        # पुराने कोड की तरह सभी गेम कॉलम खाली हों तो ही रो हटाएँ
+        df = df.dropna(subset=available_cols, how="all").reset_index(drop=True)
 
         st.sidebar.header("⚙️ एल्गोरिथम कंट्रोल (Formula Tuning)")
         recent_days = st.sidebar.slider(

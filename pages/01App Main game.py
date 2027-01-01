@@ -8,7 +8,7 @@ import streamlit as st
 st.set_page_config(page_title="Advanced All-in-One Analytics & Diagnostic Engine", layout="wide")
 
 st.title("🎯 All-in-One Game Analytics & Deep Diagnostic Dashboard")
-st.write("संतुलित पैटर्न, ऑडिटेड सिंगल, ऑल-गेम सीक्वेंस स्कैनर और सीधे Excel Copy-Paste / Download के साथ।")
+st.write("संतुलित पैटर्न, ऑडिटेड सिंगल, Formula 14 क्रॉसिंग, ऑल-गेम सीक्वेंस और सीधे Excel Copy-Paste / Download के साथ।")
 
 # --- RASHI & FAMILY HELPER ---
 RASHI_MAP = {0: 5, 1: 6, 2: 7, 3: 8, 4: 9, 5: 0, 6: 1, 7: 2, 8: 3, 9: 4}
@@ -68,6 +68,52 @@ def analyze_balanced_crossing(df, column_name, window_size):
         "haruf_6_str": ", ".join(map(str, sorted(ranked_harufs[:6]))),
         "single_h_int": ranked_harufs[0],
     }
+
+
+def compute_formula_14_crossing(df, available_cols):
+    f14_map = {}
+    rows = []
+
+    for col in available_cols:
+        vals = clean_series_0_99(df[col])
+        if len(vals) >= 5:
+            last_num = vals[-1]
+            haruf_scores = {d: 0 for d in range(10)}
+            for num in vals:
+                haruf_scores[num // 10] += 1
+                haruf_scores[num % 10] += 1
+
+            follow_up_harufs = []
+            for i in range(len(vals) - 2):
+                if vals[i] == last_num:
+                    f1, f2 = vals[i + 1], vals[i + 2]
+                    follow_up_harufs.extend([f1 // 10, f1 % 10, f2 // 10, f2 % 10])
+
+            for h in follow_up_harufs:
+                if 0 <= h <= 9:
+                    haruf_scores[h] += 3
+
+            ranked_harufs = sorted(haruf_scores.keys(), key=lambda x: haruf_scores[x], reverse=True)
+            top_6_harufs = sorted(ranked_harufs[:6])
+            top_3_harufs = sorted(ranked_harufs[:3])
+
+            crossing_6_str = ", ".join(map(str, top_6_harufs))
+            top_3_str = ", ".join(map(str, top_3_harufs))
+
+            f14_map[col] = {
+                "crossing_6": crossing_6_str,
+                "top_3": top_3_str,
+            }
+            rows.append(
+                {
+                    "लोकेशन / गेम": col,
+                    "🎯 ताज़ा रिज़ल्ट": f"{last_num:02d}",
+                    "🔥 6 हरूफ़ की ख़ास क्रॉसिंग": crossing_6_str,
+                    "👑 टॉप 3 मेन हरूफ़": top_3_str,
+                }
+            )
+
+    return f14_map, pd.DataFrame(rows)
 
 
 def get_audited_single_direct_number(sub_df, column_name, window_size):
@@ -168,11 +214,13 @@ def compute_all_game_sequence(df, available_cols):
     }
 
 
-def build_excel_bytes(combined_rows, single_rows, seq_rows, maha_summary_rows, past_10_rows):
+def build_excel_bytes(combined_rows, single_rows, f14_df, seq_rows, maha_summary_rows, past_10_rows):
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         pd.DataFrame(combined_rows).to_excel(writer, sheet_name="Balanced_Single", index=False)
         pd.DataFrame(single_rows).to_excel(writer, sheet_name="Audited_Single", index=False)
+        if f14_df is not None and not f14_df.empty:
+            f14_df.to_excel(writer, sheet_name="Formula_14", index=False)
         if seq_rows:
             pd.DataFrame(seq_rows).to_excel(writer, sheet_name="AllGame_Seq", index=False)
         if maha_summary_rows:
@@ -217,6 +265,7 @@ if uploaded_file is not None:
             if s_res:
                 single_results_map[col] = s_res
 
+        f14_map, f14_df = compute_formula_14_crossing(df, available_cols)
         seq_data = compute_all_game_sequence(df, available_cols)
         seq_map = {r["Game"]: r["Seq Single"] for r in seq_data["breakdown"]}
 
@@ -229,6 +278,7 @@ if uploaded_file is not None:
         for col in available_cols:
             b_res = balanced_results.get(col)
             s_res = single_results_map.get(col)
+            f14_info = f14_map.get(col, {"crossing_6": "--", "top_3": "--"})
             if b_res and s_res:
                 combined_excel_rows.append(
                     {
@@ -237,6 +287,8 @@ if uploaded_file is not None:
                         "Single Haruf": b_res["single_haruf"],
                         "4 Haruf Crossing": b_res["haruf_4_str"],
                         "6 Haruf Crossing": b_res["haruf_6_str"],
+                        "6 Haruf Khas Crossing (F14)": f14_info["crossing_6"],
+                        "Top 3 Main Haruf (F14)": f14_info["top_3"],
                         "Audited Single": s_res["single_direct"],
                         "All-Game Seq Single": seq_map.get(col, "--"),
                         "All Games Single List": single_list_all_games,
@@ -289,16 +341,16 @@ if uploaded_file is not None:
             st.download_button(
                 label="📥 Download Excel (.xlsx)",
                 data=build_excel_bytes(
-                    combined_excel_rows, single_excel_rows, seq_data["breakdown"], maha_summary_rows, past_10_rows
+                    combined_excel_rows, single_excel_rows, f14_df, seq_data["breakdown"], maha_summary_rows, past_10_rows
                 ),
-                file_name="analytics_with_seq_report.xlsx",
+                file_name="analytics_with_f14_seq_report.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 use_container_width=True,
             )
 
         tab1, tab2, tab3 = st.tabs(
             [
-                "🎯 1. Balanced + Audited + Seq Boxes",
+                "🎯 1. Balanced + F14 + Audited + Seq",
                 "🔥 2. Audited Single & All-Game Sequence",
                 "🔍 3. पिछले महीने की गहराई से जांच (Data Audit)",
             ]
@@ -313,6 +365,7 @@ if uploaded_file is not None:
             for col in available_cols:
                 res = balanced_results.get(col)
                 s_res = single_results_map.get(col)
+                f14_info = f14_map.get(col, {"crossing_6": "--", "top_3": "--"})
                 if res:
                     single_num = s_res["single_direct"] if s_res else "--"
                     analysis_results.append(
@@ -322,6 +375,8 @@ if uploaded_file is not None:
                             "👑 सिंगल हरूफ़ (1 Haruf)": f"🔥 {res['single_haruf']} (अंदर/बाहर)",
                             "⚡ 4 हरूफ़ क्रॉसिंग": res["haruf_4_str"],
                             "🔥 6 हरूफ़ क्रॉसिंग": res["haruf_6_str"],
+                            "🔥 6 हरूफ़ की ख़ास क्रॉसिंग": f14_info["crossing_6"],
+                            "👑 टॉप 3 मेन हरूफ़": f14_info["top_3"],
                             "🎯 ऑडिट सिंगल": single_num,
                             "🔗 Seq सिंगल": seq_map.get(col, "--"),
                         }
@@ -329,7 +384,7 @@ if uploaded_file is not None:
                     all_unique_harufs.add(res["single_h_int"])
                     full_box_messages.append(
                         f"🎯 *{col}* (Last: {res['last_num']})\n"
-                        f"👑 हरूफ़: *{res['single_haruf']}* | 🎯 Audit: *{single_num}* | 🔗 Seq: *{seq_map.get(col, '--')}*"
+                        f"👑 हरूफ़: *{res['single_haruf']}* | F14 Top 3: [{f14_info['top_3']}] | 🎯 Audit: *{single_num}* | 🔗 Seq: *{seq_map.get(col, '--')}*"
                     )
 
             if analysis_results:
